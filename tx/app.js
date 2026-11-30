@@ -162,6 +162,30 @@
     if (ev === 'R') return '<span class="chip bad" title="El cliente reclamó la factura en el SII">Reclamada SII</span>';
     return '';
   }
+  function ddmm(v) {
+    var m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + '-' + m[2] : '';
+  }
+  // Estado SII legible de un documento (sii_estado del backend): aceptada / reclamada / no está en el SII /
+  // en plazo / tácita / anulada
+  var SII_ESTADOS = {
+    aceptada: ['Aceptada', 'ok'], reclamada: ['Reclamada', 'bad'], en_plazo: ['Sin respuesta', 'warn'],
+    sin_reclamo: ['Aceptada tácitamente', 'ok'], no_en_sii: ['No está en el SII', 'bad'], anulada: ['Anulada', 'muted']
+  };
+  function siiEstadoTexto(d) {
+    var e = d.sii_estado, f = ddmm(d.sii_estado_fecha);
+    if (e === 'aceptada') return 'Aceptada' + (f ? ' ' + f : '');
+    if (e === 'reclamada') return 'Reclamada' + (f ? ' ' + f : '');
+    if (e === 'en_plazo') return 'Sin respuesta' + (d.sii_plazo ? ', plazo hasta ' + ddmm(d.sii_plazo) : '');
+    return SII_ESTADOS[e] ? SII_ESTADOS[e][0] : '';
+  }
+  function siiEstadoChip(d) {
+    if (!d || !d.sii_estado) return siiChip(d && d.sii_evento);
+    var e = SII_ESTADOS[d.sii_estado];
+    if (!e) return d.sii_recepcion ? '<span class="chip muted" title="Recibida por el SII el ' + esc(fdatetime(d.sii_recepcion)) + '">En el SII</span>' : '';
+    var tit = (d.sii_estado_txt || '') + (d.sii_recepcion ? ' · Recibida por el SII el ' + fdatetime(d.sii_recepcion) : '');
+    return '<span class="chip ' + e[1] + '" title="' + esc(tit) + '">' + esc(siiEstadoTexto(d)) + '</span>';
+  }
   function docLabel(d) {
     return (TIPO_CORTO[+d.tipo] || tipoNombre(d.tipo)) + ' ' + (d.folio !== undefined && d.folio !== null ? d.folio : '');
   }
@@ -963,6 +987,61 @@
       }).join('') + '</ul></section>';
   }
 
+  // Recuadro del Resumen: facturas emitidas en los últimos 30 días según su estado en el SII y última sincronización.
+  function facturasEmitidasHtml(fe) {
+    if (!fe || typeof fe !== 'object') return '';
+    var pe = fe.por_estado || {}, s = fe.ultima_sync;
+    var docsHref = function (sii) { return '#/documentos' + qs({ tipo: '', sii: sii, desde: fe.desde }); };
+    var h = '<section class="card fe-box" aria-labelledby="feTitle"><div class="card-head"><h2 id="feTitle">Facturas emitidas (últimos ' + esc(fe.dias || 30) + ' días)</h2>' +
+      '<a class="small" href="' + esc('#/documentos' + qs({ desde: fe.desde })) + '">Ver todas</a></div>';
+    h += '<p class="fe-total"><strong>' + esc(entero(fe.total)) + '</strong> factura(s) por ' + esc(clp(fe.monto)) + '</p>';
+    var fichas = [['aceptada', 'Aceptadas', 'ok'], ['sin_reclamo', 'Aceptadas tácitamente', 'ok'], ['en_plazo', 'Sin respuesta (en plazo)', 'warn'],
+      ['reclamada', 'Reclamadas', 'bad'], ['no_en_sii', 'No están en el SII', 'bad'], ['anulada', 'Anuladas', 'muted']];
+    h += '<div class="fe-counts">' + fichas.map(function (x) {
+      var n = num(pe[x[0]]);
+      return '<a class="fe-count ' + x[2] + (n ? '' : ' cero') + '" href="' + esc(docsHref(x[0])) + '"><span class="fe-n">' + esc(entero(n)) + '</span>' + esc(x[1]) + '</a>';
+    }).join('') + '</div>';
+    var fila = function (x) {
+      var href = /^#\//.test(x.link || '') ? x.link : '#/documentos';
+      return '<li><a href="' + esc(href) + '">' + esc(docLabel(x)) + '</a> · ' + esc(x.cliente || '') + ' · ' + esc(clp(x.total)) +
+        ' · emitida ' + esc(fdate(x.fecha)) + ' ' + siiEstadoChip(x) + '</li>';
+    };
+    var rec = list(fe.reclamadas), enp = list(fe.en_plazo), fuera = list(fe.no_en_sii);
+    if (rec.length) h += '<h3 class="fe-sub text-bad">Reclamadas</h3><ul class="fe-list">' + rec.map(fila).join('') + '</ul>';
+    if (fuera.length) h += '<h3 class="fe-sub text-bad">No están en el Registro de Ventas del SII (revisa si se emitieron o si tienen otro folio)</h3><ul class="fe-list">' + fuera.map(fila).join('') + '</ul>';
+    if (enp.length) h += '<h3 class="fe-sub">Esperando respuesta del cliente (8 días para reclamar)</h3><ul class="fe-list">' + enp.slice(0, 15).map(fila).join('') + '</ul>' +
+      (enp.length > 15 ? '<p class="small"><a href="' + esc(docsHref('en_plazo')) + '">Ver las ' + esc(enp.length) + '</a></p>' : '');
+    if (!rec.length && !enp.length && !fuera.length && num(fe.total)) h += '<p class="muted small">Ninguna reclamada ni esperando respuesta.</p>';
+    // última sincronización con el Registro de Ventas del SII
+    if (!fe.certificado) {
+      h += '<p class="help warn">Para traer solas las facturas emitidas y su aceptación desde el SII, carga el certificado digital en <a href="#/ajustes">Ajustes</a>.</p>';
+    } else if (!s) {
+      h += '<p class="small muted">Aún no se sincroniza con el SII: se hace solo a las horas del monitoreo, o con "Revisar ahora" en <a href="#/ajustes">Ajustes</a>.</p>';
+    } else {
+      var errs = list(s.errores);
+      h += '<p class="small ' + (s.ok ? 'muted' : 'text-bad') + '">Última sincronización con el SII: ' + esc(fdatetime(s.fin || s.fecha)) +
+        (s.ok ? ' · ' + esc(entero(s.nuevos)) + ' nueva(s), ' + esc(entero(s.actualizados)) + ' actualizada(s)'
+          : ' · <span class="chip bad">Falló</span> ' + esc(errs.join(' · ') || 'sin detalle') +
+            (s.ultima_ok ? ' · última sincronización buena: ' + esc(fdatetime(s.ultima_ok)) : ' · aún no hay una sincronización buena') +
+            ' (se reintenta en la próxima revisión; detalle en <a href="#/ajustes">Ajustes</a>)') + '</p>';
+      if (s.atrasada) h += '<p class="help warn">No se sincroniza con el SII hace más de un día' +
+        (s.monitoreo_activo === false ? ': la revisión automática está desactivada' : '') +
+        '. El estado de las facturas puede no estar al día: revisa en <a href="#/ajustes">Ajustes</a> o usa "Revisar ahora".</p>';
+      // documentos de la última sincronización que no están en el SII y que no salen ya arriba (NC/ND o más antiguos)
+      var yaListados = {};
+      fuera.forEach(function (x) { yaListados[x.tipo + '-' + x.folio] = true; });
+      var noSii = list(s.no_en_sii).filter(function (x) { return !yaListados[x.tipo + '-' + x.folio]; });
+      if (noSii.length) h += '<p class="help warn">En TX pero no en el Registro de Ventas del SII (revisa si se emitieron): ' +
+        noSii.map(function (x) { return esc(docLabel(x)); }).join(', ') + '.</p>';
+      var distinto = list(s.cliente_distinto);
+      if (distinto.length) h += '<p class="help warn">Cliente distinto al del SII (revisa el cliente cargado en TX): ' +
+        distinto.map(function (x) {
+          return esc(docLabel(x) + ': en TX ' + (x.cliente_tx || x.rut_tx || '') + ', en el SII ' + (x.cliente_sii || '') + ' (' + (x.rut_sii || '') + ')');
+        }).join(' · ') + '.</p>';
+    }
+    return h + '</section>';
+  }
+
   function viewDashboard(ctx) {
     return Promise.all([api('GET', '/api/dashboard'), getClients().catch(function () { return []; })]).then(function (res) {
       if (ctx.stale()) return;
@@ -975,6 +1054,7 @@
         '<a class="btn secondary" href="#/banco">Subir cartolas</a><button type="button" class="btn" id="addClientBtn">Agregar cliente</button>');
       html += siiBannerHtml(list(d.sii_alertas, 'sii_alertas'));
       html += queHacerBox(list(d.que_hacer, 'que_hacer'), 'Qué hacer ahora', '');
+      html += facturasEmitidasHtml(d.facturas_emitidas);
       html += '<div class="stats">' +
         statCard({ label: 'Facturado (12 meses)', value: esc(clp(t.facturado)), desc: 'Total facturado en los últimos 12 meses.', kind: 'info', href: '#/documentos' }) +
         statCard({ label: 'Pagado (12 meses)', value: esc(clp(t.pagado)), desc: 'Pagos ya asignados a tus facturas.', kind: 'ok', href: '#/banco' }) +
@@ -1167,7 +1247,7 @@
       (opts.showClient ? '<th scope="col">Cliente</th>' : '') +
       '<th scope="col">Documento</th><th scope="col">Fecha de emisión</th><th scope="col" class="num" title="Días desde la fecha de emisión">Días</th><th scope="col" class="opt">Mes servicio</th><th scope="col" class="opt">Concepto</th>' +
       '<th scope="col" class="num">Total</th><th scope="col">Estado</th><th scope="col" class="num opt">Pagado</th><th scope="col" class="num">Saldo</th>' +
-      '<th scope="col" class="opt">OC</th><th scope="col" class="opt">HES</th><th scope="col" class="opt">SII</th><th scope="col" class="opt">Notas</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>';
+      '<th scope="col" class="opt">OC</th><th scope="col" class="opt">HES</th><th scope="col" title="Aceptación o reclamo del cliente en el SII">Estado SII</th><th scope="col" class="opt">Notas</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>';
     if (!docs.length) html += emptyRow(cols, opts.emptyText || 'No hay documentos.');
     var tt = 0, tp = 0, ts = 0;
     docs.forEach(function (d) {
@@ -1195,7 +1275,7 @@
         '<td class="num">' + (isNC ? '' : (num(d.saldo) > 0 ? '<strong>' + esc(clp(d.saldo)) + '</strong>' : esc(clp(d.saldo)))) + '</td>' +
         '<td class="opt">' + esc(d.oc || '') + '</td>' +
         '<td class="opt"><div class="tag-list">' + hes.map(function (h) { return '<span class="tag">' + esc(h) + '</span>'; }).join('') + '</div></td>' +
-        '<td class="opt">' + siiChip(d.sii_evento) + '</td>' +
+        '<td>' + siiEstadoChip(d) + '</td>' +
         '<td class="desc opt">' + esc(d.notes || '') + '</td>' +
         '<td class="actions"><button type="button" class="btn small secondary" data-edit-doc="' + esc(d.id) + '" aria-label="Editar ' + esc(docLabel(d)) + '">Editar</button></td></tr>' +
         // qué hacer: línea propia bajo la factura, solo si hay algo que hacer
@@ -1737,7 +1817,7 @@
     return html;
   }
   // aceptación en el SII de una factura emitida (aceptada / reclamada / sin reclamo en 8 días / aún en plazo)
-  var PF_SII = { aceptada: ['Aceptada SII', 'ok'], sin_reclamo: ['Sin reclamo', 'ok'], en_plazo: ['Sin respuesta SII', 'muted'], reclamada: ['Reclamada SII', 'bad'], anulada: ['Anulada', 'muted'] };
+  var PF_SII = { aceptada: ['Aceptada SII', 'ok'], sin_reclamo: ['Sin reclamo', 'ok'], en_plazo: ['Sin respuesta SII', 'muted'], reclamada: ['Reclamada SII', 'bad'], no_en_sii: ['No está en el SII', 'bad'], anulada: ['Anulada', 'muted'] };
   function pfSii(d) {
     var e = PF_SII[d.sii];
     return e ? '<span class="chip ' + e[1] + '" title="' + esc(d.sii_txt || '') + '">' + esc(e[0]) + '</span>' : '';
@@ -2149,6 +2229,7 @@
         fld({ label: 'Cliente', name: 'client_id', type: 'select', optionsHtml: clientOptions(q.client_id, 'Todos') }) +
         fld({ label: 'Estado', name: 'estado', type: 'select', value: q.estado || '', options: [['', 'Todos'], ['pendiente,parcial', 'Por cobrar (pendiente + pago parcial)'], ['pendiente', 'Pendiente de pago'], ['parcial', 'Pago parcial'], ['pagada', 'Pagada'], ['reclamada_sin_nc', 'Reclamada: falta NC'], ['cedida', 'Cedida'], ['anulada', 'Anulada']] }) +
         fld({ label: 'Tipo', name: 'tipo', type: 'select', value: q.tipo || '', options: [['', 'Todos'], [33, 'Factura'], [34, 'Factura exenta'], [56, 'Nota de débito'], [61, 'Nota de crédito']] }) +
+        fld({ label: 'Estado SII', name: 'sii', type: 'select', value: q.sii || '', options: [['', 'Todos'], ['reclamada', 'Reclamada'], ['en_plazo', 'Sin respuesta (en plazo)'], ['aceptada', 'Aceptada'], ['sin_reclamo', 'Aceptada tácitamente'], ['aceptada,sin_reclamo', 'Aceptada (expresa o tácita)'], ['no_en_sii', 'No está en el SII'], ['anulada', 'Anulada']] }) +
         fld({ label: 'Desde', name: 'desde', type: 'date', value: q.desde }) +
         fld({ label: 'Hasta', name: 'hasta', type: 'date', value: q.hasta }) +
         fld({ label: 'Buscar', name: 'q', type: 'search', value: q.q, placeholder: 'Folio, OC, glosa…' }) +
@@ -2157,7 +2238,7 @@
       var form = $('#docFilters');
       var load = function () {
         var f = readForm(form);
-        var params = { client_id: f.client_id, tipo: f.tipo, estado: f.estado, desde: f.desde, hasta: f.hasta, q: f.q };
+        var params = { client_id: f.client_id, tipo: f.tipo, estado: f.estado, sii: f.sii, desde: f.desde, hasta: f.hasta, q: f.q };
         var box = $('#docResults');
         box.innerHTML = loadingHtml();
         var mySeq = renderSeq;
@@ -3150,13 +3231,46 @@
     return (parts.length ? '<p class="tag-list">' + parts.join('') + '</p>' : '') + last;
   }
 
+  /* Resultado de la última sincronización con el Registro de Compras y Ventas del SII (facturas emitidas). */
+  function siiVentasHtml(v) {
+    if (!v || typeof v !== 'object') return '<p class="small muted">Registro de Ventas del SII: aún no se sincroniza.</p>';
+    var errs = list(v.errores), pers = list(v.periodos).map(fmes).join(' y ');
+    var h = '<div class="sii-ventas"><h3>Registro de Ventas del SII</h3><p class="small' + (v.ok ? ' muted' : '') + '">Última sincronización: ' +
+      esc(fdatetime(v.fin || v.fecha)) + (pers ? ' (' + esc(pers) + ')' : '') + ' · ' +
+      (v.ok ? '<span class="chip ok">OK</span>' : '<span class="chip bad">Con errores</span>' +
+        (v.ultima_ok ? ' (última buena: ' + esc(fdatetime(v.ultima_ok)) + ')' : '')) + ' · ' +
+      esc(entero(v.filas)) + ' documento(s) leído(s) · ' + esc(entero(v.nuevos)) + ' nuevo(s) en TX · ' + esc(entero(v.actualizados)) + ' actualizado(s)' +
+      (num(v.clientes_nuevos) ? ' · ' + esc(entero(v.clientes_nuevos)) + ' cliente(s) nuevo(s)' : '') +
+      ' · ' + esc(entero(v.aceptadas_nuevas)) + ' aceptada(s) y ' + esc(entero(v.reclamadas_nuevas)) + ' reclamada(s) nuevas' +
+      (num(v.reclamadas_anuladas) ? ' · ' + esc(entero(v.reclamadas_anuladas)) + ' reclamada(s) ya anulada(s) con su NC (sin aviso)' : '') + '</p>';
+    if (errs.length) h += '<ul class="small text-bad">' + errs.slice(0, 8).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>';
+    var nd = list(v.nuevos_docs);
+    if (nd.length) h += '<p class="small">Agregados desde el SII: ' + nd.slice(0, 20).map(function (x) {
+      return esc(docLabel(x) + (x.cliente ? ' (' + x.cliente + ')' : ''));
+    }).join(', ') + (nd.length > 20 ? '…' : '') + '. Completa su glosa y mes de servicio si hace falta.</p>';
+    var noSii = list(v.no_en_sii);
+    if (noSii.length) h += '<p class="small text-bad">Están en TX pero no en el Registro de Ventas del SII (revisa si se emitieron): ' +
+      noSii.map(function (x) { return esc(docLabel(x)); }).join(', ') + '.</p>';
+    var distinto = list(v.cliente_distinto);
+    if (distinto.length) h += '<p class="small text-bad">Cliente distinto al del SII (no se cambió; revisa el cliente cargado en TX): ' + distinto.map(function (x) {
+      return esc(docLabel(x) + ': TX ' + (x.cliente_tx || '') + ' (' + (x.rut_tx || '') + ') / SII ' + (x.cliente_sii || '') + ' (' + (x.rut_sii || '') + ')');
+    }).join(' · ') + '.</p>';
+    var dif = list(v.diferencias);
+    if (dif.length) h += '<p class="small text-bad">Total distinto al del SII (no se cambió): ' + dif.map(function (x) {
+      return esc(docLabel(x) + ': TX ' + clp(x.total_tx) + ' / SII ' + clp(x.total_sii));
+    }).join(' · ') + '.</p>';
+    return h + '</div>';
+  }
+
   /* SII · monitoreo de reclamos: certificado digital (.pfx/.p12 + clave), opciones y última revisión. */
   function siiSectionHtml(st) {
     var c = st.certificado || null;
     var horas = (st.horas || []).join(' y ');
     var h = '<p class="help">Con el certificado digital (archivo .pfx o .p12 y su clave), TX entra solo al SII ' +
       (horas ? 'a las ' + esc(horas) + ' (hora de Chile)' : 'dos veces al día') + ' y revisa si algún cliente reclamó las facturas de los últimos ' +
-      esc(entero(st.dias)) + ' días. Si encuentra un reclamo, marca la factura como reclamada, te lo avisa en "Qué hacer" y te manda un correo. ' +
+      esc(entero(st.dias)) + ' días. Antes lee el Registro de Compras y Ventas del SII (mes actual y anterior): agrega a TX las facturas, notas de crédito y de débito emitidas que falten ' +
+      '(con su cliente por RUT; no cambia glosas, meses de servicio ni montos ya cargados) y marca cuáles aceptó o reclamó el cliente. ' +
+      'Si encuentra un reclamo, marca la factura como reclamada, te lo avisa en "Qué hacer" y te manda un correo. ' +
       'El titular del certificado debe ser representante legal o usuario autorizado de BizNet en el SII. El certificado y su clave se guardan cifrados: nunca se muestran ni van en los respaldos.</p>';
     var chips = [];
     if (!st.configurado || !c) chips.push('<span class="chip warn">Sin certificado</span>');
@@ -3182,6 +3296,7 @@
         (u.correo && u.correo !== 'enviado' ? ' · ' + esc(u.correo) : '') +
         (num(u.errores) ? ' · <span class="chip bad">' + esc(entero(u.errores)) + ' error(es)</span> ' + esc(errs.join(' · ')) : '') + '</p>';
     }
+    h += siiVentasHtml(st.ventas);
     if (st.en_curso) h += '<p class="small muted">Hay una revisión en curso…</p>';
     if (st.proxima) h += '<p class="small muted">Próxima revisión automática: ' + esc(fdatetime(st.proxima)) +
       (st.automatico === false ? ' (la revisión automática está apagada en este servidor)' : '') + '.</p>';
@@ -3270,7 +3385,9 @@
           api('GET', '/api/sii/monitor').then(function (st2) {
             var u = st2 && st2.ultima, fin = u ? (u.fin || u.fecha || '') : '';
             if ((st2.en_curso || fin === prev) && n < 100) { setTimeout(poll, 3000); return; }
-            var txt = u && fin !== prev ? ('Revisión terminada: ' + entero(u.revisadas) + ' factura(s) revisada(s), ' + entero(u.nuevas_reclamadas) +
+            var vt = (u && u.ventas) || null;
+            var txt = u && fin !== prev ? ('Revisión terminada: ' + (vt && vt.ok ? entero(vt.filas) + ' documento(s) leído(s) del Registro de Ventas (' + entero(vt.nuevos) + ' nuevo(s)), ' : '') +
+              entero(u.revisadas) + ' factura(s) revisada(s), ' + entero(u.nuevas_reclamadas) +
               ' reclamo(s) nuevo(s)' + (num(u.errores) ? ', ' + entero(u.errores) + ' error(es).' : '.')) : 'La revisión sigue en curso: vuelve a mirar en unos minutos.';
             showSii(st2 || {}, '#siiOptMsg', txt, !!(u && u.ok && fin !== prev));
           }).catch(function (e) { busy(run, false); toastErr(e); });

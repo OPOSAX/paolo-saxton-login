@@ -420,3 +420,22 @@ td.dias-vencida { color: var(--accent, #C8102E); font-weight: 700; background: #
 .pf-cands label { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; overflow-wrap: anywhere; }
 .pf-cands input { margin-top: .25rem; flex: none; }
 .pf-tabla { position: relative; }
+
+/* Facturas emitidas (Resumen): conteo por estado en el SII y última sincronización con el Registro de Ventas */
+.fe-box { border-left: 4px solid #111111; }
+.fe-total { margin: 0 0 .6rem; }
+.fe-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: .8rem; }
+.fe-count { display: block; border: 1px solid var(--border); border-radius: 8px; padding: .45rem .7rem; text-decoration: none; color: #333; font-size: .85rem; background: #fff; }
+.fe-count .fe-n { display: block; font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
+.fe-count.ok .fe-n { color: var(--ok); }
+.fe-count.warn .fe-n { color: var(--warn); }
+.fe-count.bad .fe-n { color: var(--bad); }
+.fe-count.bad:not(.cero) { border-color: #f5b8b2; background: var(--bad-bg); }
+.fe-count.muted .fe-n, .fe-count.cero .fe-n { color: var(--muted-c); }
+.fe-count:hover { border-color: #999; }
+.fe-sub { font-size: .95rem; margin: .6rem 0 .3rem; }
+.fe-list { margin: 0 0 .6rem; padding-left: 1.2em; }
+.fe-list li { margin: .2em 0; line-height: 1.5; }
+.sii-ventas { border-top: 1px solid var(--border); margin-top: .6rem; padding-top: .4rem; }
+.sii-ventas h3 { margin: .3rem 0; font-size: 1rem; }
+@media (max-width: 640px) { .fe-counts { grid-template-columns: repeat(2, 1fr); } }
