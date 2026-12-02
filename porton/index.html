@@ -77,7 +77,8 @@
   .pie a:hover { color: var(--text); text-decoration: underline; }
 
   /* ---------- Login admin ---------- */
-  #vistaLogin { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #vistaLogin, #vistaClave { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #claveErr { color: var(--red); font-size: .85rem; min-height: 1.2em; text-align: center; }
   #loginErr { color: var(--red); font-size: .85rem; min-height: 1.2em; text-align: center; }
   .recordar { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
 
@@ -232,6 +233,27 @@
   </form>
 </main>
 
+<!-- ================= Cambio de contraseña ================= -->
+<main id="vistaClave" hidden>
+  <form class="tarjeta" id="claveForm" autocomplete="on">
+    <h1 id="claveTitulo">Cambiar contraseña</h1>
+    <div class="sub" id="claveSub" style="text-align:center">Elige una contraseña nueva de al menos 10 caracteres.</div>
+    <input type="text" id="cvUser" name="username" autocomplete="username" hidden>
+    <div class="campo">
+      <label for="cvNueva">Contraseña nueva</label>
+      <input type="password" id="cvNueva" autocomplete="new-password" minlength="10" required>
+    </div>
+    <div class="campo">
+      <label for="cvRepetir">Repetir contraseña nueva</label>
+      <input type="password" id="cvRepetir" autocomplete="new-password" minlength="10" required>
+    </div>
+    <button class="btn prim" type="submit" id="cvBtn">Guardar contraseña</button>
+    <div id="claveErr"></div>
+    <div class="sub" style="margin:0;text-align:center" id="claveVolver"><a href="#" onclick="abrirAdmin(); return false;" style="color:var(--muted)">← Volver</a></div>
+    <div class="sub" style="margin:0;text-align:center"><a href="#" onclick="salir(); return false;" style="color:var(--muted)">Salir</a></div>
+  </form>
+</main>
+
 <!-- ================= Administración ================= -->
 <main id="vistaAdmin" hidden>
   <div class="barra">
@@ -330,6 +352,11 @@
   <!-- ---------- Ajustes ---------- -->
   <section class="seccion" id="tab-ajustes" hidden>
     <div class="panel">
+      <h2>Contraseña de administración</h2>
+      <div class="nota">Cambia la contraseña con la que entras a esta Administración.</div>
+      <button class="btn prim" onclick="mostrarCambioClave(false)">Cambiar contraseña</button>
+    </div>
+    <div class="panel">
       <h2>Apertura del portón</h2>
       <div class="nota">Cuando alguien abre con la clave de un evento, el servidor enciende este relé durante los segundos indicados y luego lo apaga (como apretar el botón del portón). La <b>llave maestra</b> activa el portón siempre, aunque no haya ningún evento vigente (distingue mayúsculas y minúsculas).</div>
       <div class="form-prog" style="margin-bottom:0">
@@ -394,7 +421,7 @@ let auth = null;
 let timerReles = null;
 
 function mostrar(vista) {
-  ['vistaAbrir', 'vistaLogin', 'vistaAdmin'].forEach(v => $(v).hidden = v !== vista);
+  ['vistaAbrir', 'vistaLogin', 'vistaClave', 'vistaAdmin'].forEach(v => $(v).hidden = v !== vista);
   if (vista !== 'vistaAdmin') pararReles();
 }
 
@@ -492,13 +519,60 @@ function guardarAuth(valor, recordar) {
 }
 
 class NoAutorizado extends Error {}
+class DebeCambiar extends Error {}
 
 async function api(path, opts = {}) {
   const headers = Object.assign({}, opts.headers, {Authorization: 'Basic ' + auth});
   const r = await fetch(API + path, Object.assign({}, opts, {headers, cache: 'no-store'}));
   if (r.status === 401) throw new NoAutorizado();
-  return r.json();
+  const d = await r.json();
+  if (r.status === 403 && d && d.error === 'debe_cambiar_clave') throw new DebeCambiar();
+  return d;
 }
+
+// usuario y clave actuales (se derivan de la sesión guardada)
+function credenciales() {
+  const t = decodeURIComponent(escape(atob(auth || '')));
+  const i = t.indexOf(':');
+  return {u: t.slice(0, i), p: t.slice(i + 1)};
+}
+
+function mostrarCambioClave(obligatorio) {
+  $('claveTitulo').textContent = obligatorio ? 'Crea tu contraseña' : 'Cambiar contraseña';
+  $('claveSub').textContent = obligatorio
+    ? 'Entraste con una contraseña temporal. Para continuar, elige una contraseña propia de al menos 10 caracteres.'
+    : 'Elige una contraseña nueva de al menos 10 caracteres.';
+  $('claveVolver').hidden = obligatorio;
+  $('claveErr').textContent = '';
+  $('cvUser').value = credenciales().u;
+  $('cvNueva').value = ''; $('cvRepetir').value = '';
+  mostrar('vistaClave');
+  $('cvNueva').focus();
+}
+
+$('claveForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const n = $('cvNueva').value, r = $('cvRepetir').value, btn = $('cvBtn');
+  if (n.length < 10) { $('claveErr').textContent = 'Debe tener al menos 10 caracteres'; return; }
+  if (n !== r) { $('claveErr').textContent = 'Las contraseñas no coinciden'; return; }
+  btn.disabled = true;
+  $('claveErr').textContent = 'Guardando…';
+  try {
+    const c = credenciales();
+    const d = await postJSON('/api/admin/clave', {actual: c.p, nueva: n});
+    if (!d.ok) { $('claveErr').textContent = d.error || 'No se pudo cambiar'; return; }
+    let recordar = false;
+    try { recordar = !!localStorage.getItem(CLAVE_STORE); } catch (e) {}
+    auth = btoa(unescape(encodeURIComponent(c.u + ':' + n)));
+    guardarAuth(auth, recordar);
+    $('cvNueva').value = ''; $('cvRepetir').value = '';
+    abrirAdmin();
+  } catch (e) {
+    manejarError(e, $('claveErr'), 'No se pudo contactar con el servidor');
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function postJSON(path, data) {
   return api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
@@ -511,10 +585,10 @@ $('loginForm').addEventListener('submit', async (ev) => {
   $('loginErr').textContent = 'Comprobando…';
   auth = btoa(unescape(encodeURIComponent(u + ':' + p)));
   try {
-    await api('/api/config');            // valida la clave sin tocar el módulo
+    const yo = await api('/api/admin/yo');   // valida la clave sin tocar el módulo
     guardarAuth(auth, $('lRec').checked);
     $('lPass').value = '';
-    abrirAdmin();
+    if (yo.debe_cambiar) mostrarCambioClave(true); else abrirAdmin();
   } catch (e) {
     auth = null;
     $('loginErr').textContent = e instanceof NoAutorizado
@@ -531,6 +605,7 @@ function salir() {
 }
 
 function manejarError(e, destino, texto) {
+  if (e instanceof DebeCambiar) { mostrarCambioClave(true); return; }
   if (e instanceof NoAutorizado) {
     auth = null; guardarAuth(null);
     mostrar('vistaLogin');
@@ -540,7 +615,13 @@ function manejarError(e, destino, texto) {
   if (destino) { destino.className = 'msg err'; destino.textContent = texto; }
 }
 
-function abrirAdmin() {
+async function abrirAdmin() {
+  try {
+    const yo = await api('/api/admin/yo');
+    if (yo.debe_cambiar) { mostrarCambioClave(true); return; }
+  } catch (e) {
+    if (e instanceof NoAutorizado) { manejarError(e); return; }
+  }
   mostrar('vistaAdmin');
   cambiarTab(tabActual);
 }
