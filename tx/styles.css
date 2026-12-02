@@ -439,3 +439,10 @@ td.dias-vencida { color: var(--accent, #C8102E); font-weight: 700; background: #
 .sii-ventas { border-top: 1px solid var(--border); margin-top: .6rem; padding-top: .4rem; }
 .sii-ventas h3 { margin: .3rem 0; font-size: 1rem; }
 @media (max-width: 640px) { .fe-counts { grid-template-columns: repeat(2, 1fr); } }
+
+/* Resumen: facturas por mes y recurrentes por facturar */
+.fm-filtros { margin-top: .4rem; }
+.fm-rec-head { margin-top: 1.4rem; }
+.fm-rec-head h3 { margin: 0; font-size: 1.05rem; }
+.fm-rec-head label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.fm-tabla td .sub { display: block; }

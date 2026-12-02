@@ -1042,10 +1042,145 @@
     return h + '</section>';
   }
 
+  /* ----------------------------------------------------------------------
+   * Resumen: facturas por mes (con estado) y meses de recurrentes por facturar, con un mismo filtro de mes
+   * -------------------------------------------------------------------- */
+  var FM_ESTADOS = [['', 'Todas'], ['por_cobrar', 'Por cobrar (pendiente o parcial)'], ['pagada', 'Pagadas'],
+    ['reclamada_sin_nc', 'Reclamadas: falta NC'], ['cedida', 'Cedidas (factoring)'], ['anulada', 'Anuladas']];
+  function fmMesDoc(d, segun) {
+    var m = segun === 'servicio' ? d.servicio_mes : d.fecha;
+    var x = String(m || '').match(/^(\d{4}-\d{2})/);
+    return x ? x[1] : '';
+  }
+  function fmEstadoOk(d, est) {
+    if (!est) return true;
+    if (est === 'por_cobrar') return d.estado === 'pendiente' || d.estado === 'parcial';
+    return d.estado === est;
+  }
+  function fmFiltros(st, meses) {
+    return '<div class="filters fm-filtros">' +
+      fld({ label: 'Mes', name: 'fm_mes', type: 'select', value: st.mes,
+        options: [['', 'Todos los meses']].concat(meses.map(function (m) { return [m, fmesLargo(m)]; })) }) +
+      fld({ label: 'Mes según', name: 'fm_segun', type: 'select', value: st.segun,
+        options: [['emision', 'Fecha de emisión'], ['servicio', 'Mes del servicio']] }) +
+      fld({ label: 'Estado de la factura', name: 'fm_estado', type: 'select', value: st.estado, options: FM_ESTADOS }) +
+      '</div>';
+  }
+  function fmFacturasHtml(docs, st) {
+    var fs = docs.filter(function (d) {
+      return (!st.mes || fmMesDoc(d, st.segun) === st.mes) && fmEstadoOk(d, st.estado);
+    });
+    var tot = { t: 0, s: 0 };
+    var h = '<div class="table-wrap"><table class="tbl-opt fm-tabla"><thead><tr><th scope="col">Factura</th><th scope="col">Cliente</th>' +
+      '<th scope="col">Emitida</th><th scope="col" class="opt">Mes servicio</th><th scope="col" class="num">Total</th>' +
+      '<th scope="col" class="num">Te debe</th><th scope="col">Estado</th><th scope="col" class="opt">SII</th></tr></thead><tbody>';
+    if (!fs.length) h += emptyRow(8, 'No hay facturas con ese filtro.');
+    fs.forEach(function (d) {
+      var debe = (d.estado === 'pendiente' || d.estado === 'parcial') ? Math.max(0, num(d.saldo)) : 0;
+      tot.t += num(d.total); tot.s += debe;
+      var href = '#/cliente/' + encodeURIComponent(d.client_id) + '?doc=' + encodeURIComponent(d.id);
+      h += '<tr class="clickable" data-href="' + esc(href) + '"><td class="nowrap"><a href="' + esc(href) + '">' + esc(docLabel(d)) + '</a>' +
+        (d.concepto ? '<span class="sub">' + esc(d.concepto) + '</span>' : '') + '</td>' +
+        '<td>' + esc(d.client_short || d.client_name || '') + '</td>' +
+        '<td class="nowrap">' + esc(fdate(d.fecha)) + '</td>' +
+        '<td class="nowrap opt">' + esc(d.servicio_mes ? fmesLargo(d.servicio_mes) + (d.servicio_hasta && d.servicio_hasta !== d.servicio_mes ? ' a ' + fmesLargo(d.servicio_hasta) : '') : '—') + '</td>' +
+        '<td class="num">' + esc(clp(d.total)) + '</td>' +
+        '<td class="num">' + (debe > 0 ? '<strong>' + esc(clp(debe)) + '</strong>' : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + chip(d.estado, d) + '</td><td class="opt">' + siiEstadoChip(d) + '</td></tr>';
+    });
+    h += '</tbody>' + (fs.length > 1 ? '<tfoot><tr><td colspan="4">' + esc(entero(fs.length)) + ' facturas</td><td class="num">' + esc(clp(tot.t)) +
+      '</td><td class="num">' + esc(clp(tot.s)) + '</td><td colspan="2"></td></tr></tfoot>' : '') + '</table></div>';
+    return h;
+  }
+  function fmRecFilas(recs, st) {
+    var filas = [];
+    recs.forEach(function (r) {
+      if (!num(r.activo) || r.cliente_activo === 0) return;
+      list(r.meses).forEach(function (f) {
+        if (st.mes && f.mes !== st.mes) return;
+        if (st.soloFaltan && f.estado !== 'falta' && f.estado !== 'por_facturar') return;
+        filas.push({ r: r, f: f });
+      });
+    });
+    var ord = { falta: 0, duplicado: 1, por_facturar: 2, facturado: 3, pagado: 4 };
+    filas.sort(function (a, b) {
+      return (ord[a.f.estado] !== undefined ? ord[a.f.estado] : 5) - (ord[b.f.estado] !== undefined ? ord[b.f.estado] : 5) ||
+        String(a.f.mes).localeCompare(String(b.f.mes)) ||
+        String(a.r.client_short || a.r.client_name || '').localeCompare(String(b.r.client_short || b.r.client_name || ''));
+    });
+    return filas;
+  }
+  function fmRecHtml(recs, st) {
+    var filas = fmRecFilas(recs, st);
+    var h = '<div class="table-wrap"><table class="tbl-opt fm-tabla"><thead><tr><th scope="col">Cliente</th><th scope="col">Servicio</th>' +
+      '<th scope="col">Mes del servicio</th><th scope="col" class="num">Monto</th><th scope="col">Facturar hasta</th>' +
+      '<th scope="col">Estado</th><th scope="col" class="opt">Facturas</th></tr></thead><tbody>';
+    if (!filas.length) h += emptyRow(7, st.soloFaltan ? 'No falta facturar nada' + (st.mes ? ' de ' + fmesLargo(st.mes) : '') + '.' : 'Sin meses de servicio con ese filtro.');
+    filas.forEach(function (x) {
+      var r = x.r, f = x.f, e = REC_EST[f.estado] || [f.estado, '?'];
+      var href = '#/cliente/' + encodeURIComponent(r.client_id);
+      var kind = { pagado: 'ok', facturado: 'info', falta: 'bad', por_facturar: 'warn', duplicado: 'warn' }[f.estado] || 'muted';
+      h += '<tr class="clickable" data-href="' + esc(href) + '"><td><a href="' + esc(href) + '">' + esc(r.client_short || r.client_name || '') + '</a></td>' +
+        '<td>' + esc(r.nombre || r.concepto || '') + (f.hito && r.total_hitos ? '<span class="sub">Hito ' + esc(f.hito) + ' de ' + esc(r.total_hitos) + '</span>' : '') + '</td>' +
+        '<td class="nowrap">' + esc(fmesLargo(f.mes)) + '</td>' +
+        '<td class="num nowrap">' + esc(recMonto(r.monto, r.unidad)) + '</td>' +
+        '<td class="nowrap">' + esc(fdate(f.vence)) + '</td>' +
+        '<td><span class="chip ' + kind + '" title="' + esc(f.detalle || '') + '">' + esc(e[0]) + '</span></td>' +
+        '<td class="opt">' + (list(f.facturas).length ? esc(list(f.facturas).map(docLabel).join(', ')) : '<span class="muted">—</span>') + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    var nFalta = filas.filter(function (x) { return x.f.estado === 'falta'; }).length;
+    var nPor = filas.filter(function (x) { return x.f.estado === 'por_facturar'; }).length;
+    if (nFalta || nPor) h = '<p class="small">' + (nFalta ? '<span class="chip bad">' + esc(entero(nFalta)) + ' atrasado' + (nFalta > 1 ? 's' : '') + '</span> ' : '') +
+      (nPor ? '<span class="chip warn">' + esc(entero(nPor)) + ' por facturar en plazo</span>' : '') + '</p>' + h;
+    return h;
+  }
+  function facturasMesBox(docs, recData, ctx) {
+    var q = ctx.query || {};
+    var st = { mes: q.mes !== undefined ? q.mes : monthISO(-1), segun: q.segun === 'servicio' ? 'servicio' : 'emision',
+      estado: q.estado || '', soloFaltan: q.todos_rec !== 'true' };
+    var mesesSet = {};
+    docs.forEach(function (d) { var a = fmMesDoc(d, 'emision'), b = fmMesDoc(d, 'servicio'); if (a) mesesSet[a] = 1; if (b) mesesSet[b] = 1; });
+    list(recData && recData.meses).forEach(function (m) { mesesSet[m] = 1; });
+    mesesSet[monthISO(0)] = 1;
+    var meses = Object.keys(mesesSet).sort().reverse();
+    var recs = list(recData && recData.recurrentes);
+    var html = '<section class="card" id="fmBox" aria-labelledby="fmTitle"><div class="card-head"><h2 id="fmTitle">Facturas por mes</h2>' +
+      '<a class="small" href="#/documentos">Ver todos los documentos</a></div>' +
+      '<p class="small muted">Elige el mes para ver tus facturas y su estado. Abajo, lo que falta facturar de los servicios recurrentes.</p>' +
+      fmFiltros(st, meses) + '<div id="fmFacturas"></div>' +
+      '<div class="card-head fm-rec-head"><h3 id="fmRecTitle">Recurrentes: por facturar</h3>' +
+      '<label class="small"><input type="checkbox" id="fmSoloFaltan"' + (st.soloFaltan ? ' checked' : '') + '> Solo lo que falta facturar</label></div>' +
+      '<p class="small muted">Según el mes del servicio. "Atrasado" = ya pasó la fecha para facturarlo.</p>' +
+      '<div id="fmRec"></div></section>';
+    return { html: html, bind: function (root) {
+      var box = $('#fmBox', root);
+      if (!box) return;
+      var pintar = function () {
+        $('#fmFacturas', box).innerHTML = fmFacturasHtml(docs, st);
+        $('#fmRec', box).innerHTML = recData ? fmRecHtml(recs, st) : '<p class="muted small">No se pudieron cargar los recurrentes.</p>';
+        bindRowLinks(box);
+        try {
+          history.replaceState(null, '', '#/dashboard' + qs({ mes: st.mes === monthISO(-1) ? '' : (st.mes || 'todos'), segun: st.segun === 'servicio' ? 'servicio' : '',
+            estado: st.estado, todos_rec: !st.soloFaltan }));
+        } catch (e) { /* sin historial */ }
+      };
+      $('select[name=fm_mes]', box).addEventListener('change', function (ev) { st.mes = ev.target.value; pintar(); });
+      $('select[name=fm_segun]', box).addEventListener('change', function (ev) { st.segun = ev.target.value; pintar(); });
+      $('select[name=fm_estado]', box).addEventListener('change', function (ev) { st.estado = ev.target.value; pintar(); });
+      $('#fmSoloFaltan', box).addEventListener('change', function (ev) { st.soloFaltan = ev.target.checked; pintar(); });
+      pintar();
+    } };
+  }
+
   function viewDashboard(ctx) {
-    return Promise.all([api('GET', '/api/dashboard'), getClients().catch(function () { return []; })]).then(function (res) {
+    return Promise.all([api('GET', '/api/dashboard'), getClients().catch(function () { return []; }),
+      api('GET', '/api/documents?tipo=33,34,56').catch(function () { return []; }),
+      api('GET', '/api/recurrentes').catch(function () { return null; })]).then(function (res) {
       if (ctx.stale()) return;
       var d = res[0] || {}, t = d.totales || {};
+      if (ctx.query && ctx.query.mes === 'todos') ctx.query.mes = '';
+      var fm = facturasMesBox(list(res[2]), res[3], ctx);
       var clientes = list(d.clientes, 'clientes');
       var alertas = list(d.alertas, 'alertas').slice().sort(function (a, b) {
         return (NIVEL_ORD[a.nivel] !== undefined ? NIVEL_ORD[a.nivel] : 3) - (NIVEL_ORD[b.nivel] !== undefined ? NIVEL_ORD[b.nivel] : 3);
@@ -1054,6 +1189,7 @@
         '<a class="btn secondary" href="#/banco">Subir cartolas</a><button type="button" class="btn" id="addClientBtn">Agregar cliente</button>');
       html += siiBannerHtml(list(d.sii_alertas, 'sii_alertas'));
       html += queHacerBox(list(d.que_hacer, 'que_hacer'), 'Qué hacer ahora', '');
+      html += fm.html;
       html += facturasEmitidasHtml(d.facturas_emitidas);
       html += '<div class="stats">' +
         statCard({ label: 'Facturado (12 meses)', value: esc(clp(t.facturado)), desc: 'Total facturado en los últimos 12 meses.', kind: 'info', href: '#/documentos' }) +
@@ -1107,6 +1243,7 @@
       viewEl.innerHTML = html;
       bindRowLinks(viewEl);
       $('#addClientBtn').addEventListener('click', function () { openClientDialog(null); });
+      fm.bind(viewEl);
       var more = $('#moreAlerts');
       if (more) more.addEventListener('click', function () {
         $('#alertList').innerHTML = alertas.map(alertLi).join('');
