@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Gestión · Paolo Saxton</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --card-hover: #1d212a; --border: #2a2f3a;
+    --text: #e8eaef; --muted: #8b93a3; --ok: #3ecf8e; --off: #f0b429; --accent: #c8102e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.4;
+    padding: 40px 20px 60px;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  header { margin-bottom: 32px; }
+  h1 { font-size: 1.6rem; font-weight: 600; letter-spacing: -.01em; }
+  header p { color: var(--muted); font-size: .9rem; margin-top: 4px; }
+  section { margin-bottom: 28px; }
+  h2 {
+    font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  a.card {
+    display: flex; gap: 14px; align-items: flex-start; padding: 16px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    color: inherit; text-decoration: none; transition: background .15s, border-color .15s;
+  }
+  a.card:hover, a.card:focus-visible { background: var(--card-hover); border-color: var(--muted); outline: none; }
+  .icon {
+    flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+    background: #222733; font-size: 1.25rem;
+  }
+  .body { min-width: 0; flex: 1; }
+  .name { font-weight: 600; font-size: .98rem; display: flex; align-items: center; gap: 8px; }
+  .desc { color: var(--muted); font-size: .83rem; margin-top: 2px; }
+  .url { color: var(--muted); font-size: .75rem; margin-top: 6px; opacity: .8;
+         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.off { background: var(--off); }
+  footer { color: var(--muted); font-size: .78rem; margin-top: 36px; display: flex; gap: 16px; flex-wrap: wrap; }
+  footer span { display: inline-flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Mis sistemas</h1>
+    <p>Accesos directos. Cada sistema pide su propio usuario y contraseña.</p>
+  </header>
+  <div id="grupos"></div>
+  <footer>
+    <span><i class="dot ok"></i> responde</span>
+    <span><i class="dot off"></i> no respondió al abrir esta página</span>
+  </footer>
+</main>
+<script>
+const GRUPOS = [
+  { titulo: "Gestión", items: [
+    { icon: "💰", nombre: "TX", desc: "Facturación, cobranza, banco e IVA", url: "https://paolosaxton.com/tx/" },
+  ]},
+  { titulo: "BizNet", items: [
+    { icon: "🛠️", nombre: "Soporte BizNet", desc: "Monitor de servidores y visor ESX (Coquimbo)", url: "https://soporte.biznetcontrol.com/" },
+    { icon: "🚢", nombre: "PortControl", desc: "Embarques y alertas PCS Talcahuano", url: "https://portcontrol.biznetcontrol.com/" },
+    { icon: "✉️", nombre: "Correo BizNet", desc: "Webmail psaxton@biznet.cl", url: "https://www.biznet.cl/webmail/" },
+    { icon: "🏢", nombre: "BizNet Control Center", desc: "Sitio biznetcontrol.com", url: "https://www.biznetcontrol.com/" },
+  ]},
+  { titulo: "Casa", items: [
+    { icon: "🚪", nombre: "Portón S&H", desc: "Apertura con clave de evento y administración", url: "https://paolosaxton.com/porton/" },
+  ]},
+  { titulo: "Sitios y proyectos", items: [
+    { icon: "🔨", nombre: "Don Remate", desc: "Remates en línea", url: "https://www.donremate.com/" },
+    { icon: "🧠", nombre: "Gaiamind", desc: "Sitio gaiamind.cl", url: "https://www.gaiamind.cl/" },
+    { icon: "🎵", nombre: "Bingo Hit", desc: "Bingo musical", url: "https://www.bingohit.cl/" },
+    { icon: "🎬", nombre: "UStage", desc: "Estudio ustage.tv", url: "https://ustage.tv/" },
+    { icon: "💊", nombre: "Vitalink", desc: "Sitio vitalink.cl", url: "https://vitalink.cl/" },
+  ]},
+];
+
+const cont = document.getElementById("grupos");
+for (const g of GRUPOS) {
+  const sec = document.createElement("section");
+  const h = document.createElement("h2");
+  h.textContent = g.titulo;
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  for (const it of g.items) {
+    const a = document.createElement("a");
+    a.className = "card";
+    a.href = it.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.innerHTML = '<div class="icon"></div><div class="body"><div class="name"><i class="dot"></i><span></span></div>'
+      + '<div class="desc"></div><div class="url"></div></div>';
+    a.querySelector(".icon").textContent = it.icon;
+    a.querySelector(".name span").textContent = it.nombre;
+    a.querySelector(".desc").textContent = it.desc;
+    a.querySelector(".url").textContent = it.url.replace(/^https:\/\//, "").replace(/\/$/, "");
+    grid.appendChild(a);
+    revisar(it.url, a.querySelector(".dot"));
+  }
+  sec.append(h, grid);
+  cont.appendChild(sec);
+}
+
+// Solo detecta si el servidor contesta (no-cors no deja leer la respuesta).
+function revisar(url, dot) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
+  fetch(url, { mode: "no-cors", cache: "no-store", signal: ctl.signal })
+    .then(() => { dot.classList.add("ok"); dot.title = "Responde"; })
+    .catch(() => { dot.classList.add("off"); dot.title = "No respondió"; })
+    .finally(() => clearTimeout(t));
+}
+</script>
+</body>
+</html>
