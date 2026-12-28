@@ -226,7 +226,6 @@
       <label for="lPass">Contraseña</label>
       <input type="password" id="lPass" name="password" autocomplete="current-password" required>
     </div>
-    <label class="recordar"><input type="checkbox" id="lRec" checked> Recordarme en este dispositivo</label>
     <button class="btn enc" type="submit" id="lBtn">Entrar</button>
     <div id="loginErr"></div>
     <div class="sub" style="margin:0"><a href="#" onclick="irPublico(); return false;" style="color:var(--muted)">← Volver</a></div>
@@ -431,9 +430,11 @@ function irPublico() {
 }
 
 function irAdmin() {
+  // Siempre pide usuario y contraseña: la sesión no se recuerda entre visitas
   history.replaceState(null, '', '#admin');
-  if (auth) abrirAdmin();
-  else { mostrar('vistaLogin'); $('loginErr').textContent = ''; $('lUser').focus(); }
+  auth = null;
+  $('lPass').value = '';
+  mostrar('vistaLogin'); $('loginErr').textContent = ''; $('lUser').focus();
 }
 
 /* ================= Vista pública ================= */
@@ -506,16 +507,10 @@ async function ponerCamara(caja, el, ws, msg) {
 
 /* ================= Sesión admin ================= */
 
-function leerAuth() {
-  try { return localStorage.getItem(CLAVE_STORE) || sessionStorage.getItem(CLAVE_STORE); }
-  catch (e) { return null; }
-}
-function guardarAuth(valor, recordar) {
-  try {
-    localStorage.removeItem(CLAVE_STORE);
-    sessionStorage.removeItem(CLAVE_STORE);
-    if (valor) (recordar ? localStorage : sessionStorage).setItem(CLAVE_STORE, valor);
-  } catch (e) { /* sin almacenamiento: se pide de nuevo al recargar */ }
+// La sesión vive solo en memoria: nunca se guarda la clave en el navegador.
+// Esto borra lo que hayan dejado versiones anteriores de la página.
+function borrarAuthGuardada() {
+  try { localStorage.removeItem(CLAVE_STORE); sessionStorage.removeItem(CLAVE_STORE); } catch (e) {}
 }
 
 class NoAutorizado extends Error {}
@@ -561,10 +556,7 @@ $('claveForm').addEventListener('submit', async (ev) => {
     const c = credenciales();
     const d = await postJSON('/api/admin/clave', {actual: c.p, nueva: n});
     if (!d.ok) { $('claveErr').textContent = d.error || 'No se pudo cambiar'; return; }
-    let recordar = false;
-    try { recordar = !!localStorage.getItem(CLAVE_STORE); } catch (e) {}
     auth = btoa(unescape(encodeURIComponent(c.u + ':' + n)));
-    guardarAuth(auth, recordar);
     $('cvNueva').value = ''; $('cvRepetir').value = '';
     abrirAdmin();
   } catch (e) {
@@ -586,7 +578,6 @@ $('loginForm').addEventListener('submit', async (ev) => {
   auth = btoa(unescape(encodeURIComponent(u + ':' + p)));
   try {
     const yo = await api('/api/admin/yo');   // valida la clave sin tocar el módulo
-    guardarAuth(auth, $('lRec').checked);
     $('lPass').value = '';
     if (yo.debe_cambiar) mostrarCambioClave(true); else abrirAdmin();
   } catch (e) {
@@ -600,14 +591,13 @@ $('loginForm').addEventListener('submit', async (ev) => {
 
 function salir() {
   auth = null;
-  guardarAuth(null);
   irPublico();
 }
 
 function manejarError(e, destino, texto) {
   if (e instanceof DebeCambiar) { mostrarCambioClave(true); return; }
   if (e instanceof NoAutorizado) {
-    auth = null; guardarAuth(null);
+    auth = null;
     mostrar('vistaLogin');
     $('loginErr').textContent = 'La sesión expiró, vuelve a entrar';
     return;
@@ -971,7 +961,7 @@ function agregarPrograma() {
 
 /* ================= Arranque ================= */
 
-auth = leerAuth();
+borrarAuthGuardada();
 if (location.hash === '#admin') irAdmin(); else mostrar('vistaAbrir');
 </script>
 <script type="module">
